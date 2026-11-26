@@ -36,5 +36,5 @@
     var w0=s.offsetWidth,h0=s.offsetHeight;
     if(NM.sx!==null){sx=NM.sx;sy=NM.sy;}else{sx=(W()-w0)/2;sy=Math.max(20,(H()-h0)/2);}
     put();
-    requestAnimationFrame(function(){s.classList.add('on');});
+    setTimeout(function(){s.classList.add('on');},30);
   }
