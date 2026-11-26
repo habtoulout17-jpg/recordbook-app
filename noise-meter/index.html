@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BKTeach Noise Meter</title>
+<!--
+  BKTeach Noise Meter v2 — standalone, one file, no libraries.
+  Any AI can edit this file. Rules (from Bilal, 26 Nov 2026):
+  - No face. Clean bar.
+  - Only CONTINUOUS collective noise counts. Short spikes/shouts are ignored:
+    level = median of the last ~2 s, and it must stay above a line for SUSTAIN seconds.
+  - Yellow line -> spoken warning. Red line -> strike.
+  - Each strike lives STRIKE_LIFE minutes, then disappears.
+  - 3 active strikes -> "Complete silence" mode. Mic is OFF during it (no counting).
+    Lengths escalate per session: 3, 5, 10, 15 min (last value repeats).
+  - Teacher pause button (so the teacher's own voice is not counted) and Calibrate.
+-->
+<style>
+  :root{--bg:#0b1020;--card:#141b33;--txt:#eef2ff;--mut:#8b95b8;--ok:#22c55e;--warn:#facc15;--bad:#ef4444;--acc:#60a5fa}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  body{display:flex;flex-direction:column}
+  header{display:flex;align-items:center;gap:12px;padding:14px 18px}
+  header h1{font-size:18px;margin:0;font-weight:700;letter-spacing:.3px}
+  header .sp{flex:1}
+  button{font:inherit;border:0;border-radius:12px;padding:10px 16px;cursor:pointer;background:var(--card);color:var(--txt)}
+  button:hover{filter:brightness(1.2)}
+  button.pri{background:var(--acc);color:#04122b;font-weight:700}
+  button.on{background:var(--warn);color:#2a2000;font-weight:700}
+  .icon{padding:10px 12px}
+  main{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;padding:10px 24px 24px}
+  #strikes{display:flex;gap:22px;align-items:center}
+  .strike{width:86px;height:86px;position:relative}
+  .strike svg{width:100%;height:100%;transform:rotate(-90deg)}
+  .strike .n{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:800}
+  .strike.empty .n{color:#2a3358}
+  .strike .t{position:absolute;left:0;right:0;bottom:-22px;text-align:center;font-size:13px;color:var(--mut)}
+  #next{color:var(--mut);font-size:16px}
+  #next b{color:var(--txt)}
+  .meter{width:min(900px,92vw);height:84px;background:var(--card);border-radius:20px;position:relative;overflow:hidden}
+  #fill{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:20px;transition:width .25s linear,background-color .4s}
+  .line{position:absolute;top:0;bottom:0;width:4px;border-radius:2px}
+  .line span{position:absolute;top:-24px;transform:translateX(-40%);font-size:12px;white-space:nowrap}
+  #lw{background:var(--warn)} #lw span{color:var(--warn)}
+  #ls{background:var(--bad)}  #ls span{color:var(--bad)}
+  .meterwrap{padding-top:26px}
+  #status{font-size:clamp(22px,3.4vw,40px);font-weight:800;min-height:1.3em;text-align:center}
+  #hold{height:8px;width:min(900px,92vw);background:#1b2342;border-radius:4px;overflow:hidden}
+  #holdf{height:100%;width:0;background:var(--bad);transition:width .1s linear}
+  #controls{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+  /* silence mode */
+  #silence{position:fixed;inset:0;background:#050814;display:none;flex-direction:column;align-items:center;justify-content:center;gap:24px;z-index:10;text-align:center;padding:20px}
+  #silence.show{display:flex}
+  #silence h2{font-size:clamp(42px,8vw,110px);margin:0;color:var(--bad);letter-spacing:2px}
+  #sclock{font-size:clamp(80px,18vw,240px);font-weight:800;font-variant-numeric:tabular-nums}
+  #silence p{color:var(--mut);font-size:clamp(16px,2vw,22px);margin:0}
+  #silence .end{position:absolute;bottom:18px;right:18px;opacity:.35}
+  #silence .end:hover{opacity:1}
+  /* settings */
+  #set{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:20}
+  #set.show{display:flex}
+  #set .box{background:var(--card);border-radius:18px;padding:22px;width:min(460px,94vw);max-height:90vh;overflow:auto}
+  #set h3{margin:0 0 14px}
+  #set label{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:12px 0;font-size:15px}
+  #set input{width:110px;padding:8px;border-radius:8px;border:1px solid #2a3358;background:#0b1020;color:var(--txt);font:inherit}
+  #set small{color:var(--mut);display:block;margin-top:-6px}
+  #set .row{display:flex;gap:10px;justify-content:flex-end;margin-top:16px}
+  #start{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;z-index:30;text-align:center;padding:20px}
+  #start.hide{display:none}
+  #start p{color:var(--mut);max-width:520px}
+</style>
+</head>
+<body>
+
+<div id="start">
+  <h1 style="margin:0">Noise Meter</h1>
+  <p>Only continuous class noise counts. Short shouts are ignored. 3 strikes = complete silence.</p>
+  <button class="pri" id="go" style="font-size:20px;padding:14px 28px">Start</button>
+  <p id="err" style="color:var(--bad)"></p>
+</div>
+
+<header>
+  <h1>Noise Meter</h1>
+  <span class="sp"></span>
+  <button class="icon" id="fs" title="Full screen">⛶</button>
+  <button class="icon" id="gear" title="Settings">⚙</button>
+</header>
+
+<main>
+  <div id="strikes"></div>
+  <div id="next"></div>
+  <div class="meterwrap">
+    <div class="meter">
+      <div id="fill"></div>
+      <div class="line" id="lw"><span>Warning</span></div>
+      <div class="line" id="ls"><span>Strike</span></div>
+    </div>
+  </div>
+  <div id="hold" title="How long the noise has stayed above the line"><div id="holdf"></div></div>
+  <div id="status">Listening…</div>
+  <div id="controls">
+    <button id="pause">🎤 Teacher talking (pause)</button>
+    <button id="cal">Calibrate (quiet room)</button>
+    <button id="reset">New session</button>
+  </div>
+</main>
+
+<div id="silence">
+  <h2>COMPLETE SILENCE</h2>
+  <div id="sclock">3:00</div>
+  <p>No talking at all. Not even quietly.</p>
+  <button class="end" id="send">End silence</button>
+</div>
+
+<div id="set"><div class="box">
+  <h3>Settings</h3>
+  <label>Warning line (%) <input type="number" id="sWarn" min="5" max="95"></label>
+  <label>Strike line (%) <input type="number" id="sStrike" min="5" max="99"></label>
+  <label>Noise must last (seconds) <input type="number" id="sSus" min="2" max="10" step="0.5"></label>
+  <small>Shorter noises than this are ignored.</small>
+  <label>Each strike lasts (minutes) <input type="number" id="sLife" min="1" max="30"></label>
+  <label>Strikes for silence <input type="number" id="sMax" min="1" max="6"></label>
+  <label>Silence steps (minutes) <input type="text" id="sSteps"></label>
+  <small>Per session, e.g. 3,5,10,15 (the last one repeats).</small>
+  <label>Sounds + spoken voice <input type="checkbox" id="sVoice" style="width:auto"></label>
+  <div class="row"><button id="sCancel">Cancel</button><button class="pri" id="sSave">Save</button></div>
+</div></div>
+
+<script>
+(function(){
+"use strict";
+var $=function(id){return document.getElementById(id)};
+
+/* ---------- settings ---------- */
+var DEF={warn:45,strike:65,sus:4,life:5,max:3,steps:[3,5,10,15],voice:true};
+var S=JSON.parse(JSON.stringify(DEF));
+try{var saved=JSON.parse(localStorage.getItem("bk_noise_v2")||"null");if(saved)for(var k in saved)S[k]=saved[k];}catch(e){}
+function saveS(){try{localStorage.setItem("bk_noise_v2",JSON.stringify(S))}catch(e){}}
+
+/* ---------- state (per session) ---------- */
+var strikes=[];          // expiry timestamps (ms)
+var silences=0;          // silences already given this session
+var inSilence=false, silenceEnd=0;
+var paused=false;
+var aboveW=0, aboveS=0;  // seconds the median has stayed above each line
+var coolW=0, coolS=0;    // cooldown end timestamps
+var WARN_COOL=20000, STRIKE_COOL=25000;
+
+/* ---------- audio ---------- */
+var ctx=null, an=null, stream=null, buf=null;
+var samples=[];          // last ~2 s of levels, every 100 ms
+var shown=0;
+
+function startMic(){
+  return navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}})
+  .then(function(s){
+    stream=s;
+    ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();
+    if(ctx.state==="suspended")ctx.resume();
+    var src=ctx.createMediaStreamSource(s);
+    an=ctx.createAnalyser();an.fftSize=2048;buf=new Float32Array(an.fftSize);
+    src.connect(an);samples=[];
+  });
+}
+function stopMic(){
+  if(stream){stream.getTracks().forEach(function(t){t.stop()});}
+  stream=null;an=null;samples=[];
+}
+// same curve as the BIX v9 meter: -30 dB ≈ 1 %, -15 dB ≈ 44 %, -5 dB = 100 %
+function level(){
+  if(!an)return 0;
+  an.getFloatTimeDomainData(buf);
+  var sum=0;for(var i=0;i<buf.length;i++)sum+=buf[i]*buf[i];
+  var db=20*Math.log10(Math.sqrt(sum/buf.length)+1e-9);
+  var p=Math.min(1,Math.max(0,(db+32)/27));
+  return 100*Math.pow(p,1.8);
+}
+function median(a){
+  if(!a.length)return 0;
+  var b=a.slice().sort(function(x,y){return x-y});var m=b.length>>1;
+  return b.length%2?b[m]:(b[m-1]+b[m])/2;
+}
+
+/* ---------- voice ---------- */
+function say(t){
+  if(!S.voice||!window.speechSynthesis)return;
+  try{speechSynthesis.cancel();var u=new SpeechSynthesisUtterance(t);u.lang="en-GB";u.rate=.95;speechSynthesis.speak(u);}catch(e){}
+}
+/* sound effects, made in code (no files): warn chime, strike buzzer, silence gong, end chime */
+function tone(f,t0,dur,type,vol,f2){
+  if(!ctx)return;var o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime+t0;
+  o.type=type||"sine";o.frequency.setValueAtTime(f,t);if(f2)o.frequency.exponentialRampToValueAtTime(f2,t+dur);
+  g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(vol||.3,t+.02);g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+dur+.05);
+}
+var SFX={
+  warn:function(){tone(880,0,.25,"sine",.25);tone(660,.22,.35,"sine",.25)},
+  strike:function(){tone(180,0,.35,"sawtooth",.22);tone(140,.38,.5,"sawtooth",.22)},
+  silence:function(){tone(110,0,2.5,"sine",.45);tone(220,0,2,"sine",.18);tone(330,.02,1.6,"triangle",.08)},
+  end:function(){tone(523,0,.2,"sine",.25);tone(659,.18,.2,"sine",.25);tone(784,.36,.4,"sine",.25)}
+};
+function sfx(n){if(!S.voice)return;try{if(ctx&&ctx.state==="suspended")ctx.resume();SFX[n]()}catch(e){}}
+var WARN_LINES=["Lower your voices, please.","It's getting too loud.","Quieter, please. This is a warning."];
+var NUM=["","one","two","three","four","five","six"];
+
+/* ---------- strikes ---------- */
+function activeStrikes(now){strikes=strikes.filter(function(t){return t>now});return strikes.length}
+function nextSilenceMin(){var st=S.steps;return st[Math.min(silences,st.length-1)]}
+function addStrike(now){
+  strikes.push(now+S.life*60000);
+  var n=activeStrikes(now);
+  if(n>=S.max){startSilence();return}
+  sfx("strike");var msg="Strike "+(NUM[n]||n)+". "+(S.max-n===1?"One more and it's complete silence.":"");setTimeout(function(){say(msg)},900);
+  flash("Strike "+n+"!",'var(--bad)');
+}
+function startSilence(){
+  var min=nextSilenceMin();silences++;
+  inSilence=true;silenceEnd=Date.now()+min*60000;
+  strikes=[];aboveW=aboveS=0;
+  stopMic();                       // no counting during silence
+  sfx("silence");setTimeout(function(){say("Complete silence for "+min+" minutes. Starting now.")},1600);
+  $("silence").classList.add("show");
+}
+function endSilence(){
+  inSilence=false;$("silence").classList.remove("show");
+  sfx("end");setTimeout(function(){say("Thank you. Back to work, quietly.")},800);
+  coolW=coolS=Date.now()+5000;
+  startMic().catch(showErr);
+}
+
+/* ---------- UI ---------- */
+var flashT=0;
+function flash(t,c){$("status").textContent=t;$("status").style.color=c;flashT=Date.now()+3000}
+function drawStrikes(now){
+  var h="";
+  for(var i=0;i<S.max;i++){
+    var t=strikes[i];
+    if(t){
+      var left=Math.max(0,t-now), frac=left/(S.life*60000), C=2*Math.PI*38;
+      var mm=Math.floor(left/60000), ss=Math.floor(left/1000)%60;
+      h+='<div class="strike"><svg viewBox="0 0 86 86"><circle cx="43" cy="43" r="38" fill="none" stroke="#2a3358" stroke-width="7"/>'+
+         '<circle cx="43" cy="43" r="38" fill="none" stroke="#ef4444" stroke-width="7" stroke-linecap="round" stroke-dasharray="'+C+'" stroke-dashoffset="'+(C*(1-frac))+'"/></svg>'+
+         '<div class="n" style="color:#ef4444">'+(i+1)+'</div><div class="t">'+mm+':'+(ss<10?'0':'')+ss+'</div></div>';
+    }else{
+      h+='<div class="strike empty"><svg viewBox="0 0 86 86"><circle cx="43" cy="43" r="38" fill="none" stroke="#2a3358" stroke-width="7"/></svg><div class="n">'+(i+1)+'</div></div>';
+    }
+  }
+  $("strikes").innerHTML=h;
+  $("next").innerHTML="Next silence: <b>"+nextSilenceMin()+" min</b>";
+}
+function placeLines(){$("lw").style.left=S.warn+"%";$("ls").style.left=S.strike+"%";}
+
+/* ---------- main loop (every 100 ms) ---------- */
+var last=Date.now();
+setInterval(function(){
+  var now=Date.now(), dt=(now-last)/1000; last=now;
+  if(inSilence){
+    var left=Math.max(0,silenceEnd-now), m=Math.floor(left/60000), s=Math.ceil(left/1000)%60;
+    var tot=Math.ceil(left/1000);$("sclock").textContent=Math.floor(tot/60)+":"+((tot%60)<10?"0":"")+(tot%60);
+    if(left<=0)endSilence();
+    return;
+  }
+  var n=activeStrikes(now);
+  drawStrikes(now);
+  if(!an||paused){
+    shown*=.85;
+    $("fill").style.width=shown+"%";$("fill").style.background="#3b4675";
+    $("holdf").style.width="0";aboveW=aboveS=0;
+    if(now>flashT){$("status").textContent=paused?"Paused — teacher talking":"Microphone off";$("status").style.color="var(--mut)"}
+    return;
+  }
+  samples.push(level()); if(samples.length>20)samples.shift();
+  var med=median(samples);           // spikes don't move the median
+  shown+= (med-shown)*.35;
+  $("fill").style.width=Math.min(100,shown)+"%";
+  $("fill").style.background= med>=S.strike?"var(--bad)":med>=S.warn?"var(--warn)":"var(--ok)";
+
+  aboveS = med>=S.strike ? aboveS+dt : Math.max(0,aboveS-dt*2);
+  aboveW = med>=S.warn   ? aboveW+dt : Math.max(0,aboveW-dt*2);
+  var prog=Math.max(aboveW,aboveS)/S.sus;
+  $("holdf").style.width=Math.min(100,prog*100)+"%";
+  $("holdf").style.background= aboveS>0?"var(--bad)":"var(--warn)";
+
+  if(aboveS>=S.sus && now>coolS){
+    aboveS=aboveW=0; coolS=coolW=now+STRIKE_COOL; addStrike(now); return;
+  }
+  if(aboveW>=S.sus && now>coolW){
+    aboveW=0; coolW=now+WARN_COOL;
+    sfx("warn");var wl=WARN_LINES[Math.floor(Math.random()*WARN_LINES.length)];setTimeout(function(){say(wl)},700); flash("Warning — too loud",'var(--warn)');
+  }
+  if(now>flashT){
+    $("status").textContent= med>=S.strike?"Too loud!":med>=S.warn?"Getting loud…":"Good — keep it like this";
+    $("status").style.color= med>=S.strike?"var(--bad)":med>=S.warn?"var(--warn)":"var(--ok)";
+  }
+},100);
+
+/* ---------- buttons ---------- */
+function showErr(e){
+  var n=e&&e.name, m;
+  if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||n==="SecurityError")
+    m="The microphone can't work in this viewer. Open the meter from its web link in Chrome.";
+  else if(n==="NotAllowedError")
+    m="The microphone was not allowed. Press Start, then choose Allow. If no question appears, tap the lock icon next to the address and allow the microphone.";
+  else if(n==="NotFoundError")
+    m="No microphone was found on this device.";
+  else m="The microphone could not start ("+(e&&e.message||e)+").";
+  $("err").textContent=m;$("start").classList.remove("hide")}
+$("go").onclick=function(){$("err").textContent="";if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){showErr({});return}startMic().then(function(){$("start").classList.add("hide");say("Noise meter on.")}).catch(showErr)};
+$("pause").onclick=function(){paused=!paused;this.classList.toggle("on",paused);this.textContent=paused?"▶ Resume counting":"🎤 Teacher talking (pause)"};
+$("reset").onclick=function(){if(!confirm("Start a new session? Strikes and silence steps reset."))return;strikes=[];silences=0;aboveW=aboveS=0;flash("New session",'var(--acc)')};
+$("send").onclick=function(){if(confirm("End the silence now?"))endSilence()};
+$("fs").onclick=function(){var d=document;if(!d.fullscreenElement){(d.documentElement.requestFullscreen||function(){}).call(d.documentElement)}else d.exitFullscreen()};
+$("cal").onclick=function(){
+  if(!an)return;var b=this;b.disabled=true;var vals=[],i=0;flash("Calibrating… stay quiet 3 s",'var(--acc)');
+  var iv=setInterval(function(){vals.push(level());if(++i>=30){clearInterval(iv);b.disabled=false;
+    var base=median(vals);
+    S.warn=Math.round(Math.min(85,base+25));S.strike=Math.round(Math.min(95,S.warn+18));
+    saveS();placeLines();flash("Calibrated",'var(--ok)')}},100);
+};
+$("gear").onclick=function(){
+  $("sWarn").value=S.warn;$("sStrike").value=S.strike;$("sSus").value=S.sus;$("sLife").value=S.life;
+  $("sMax").value=S.max;$("sSteps").value=S.steps.join(",");$("sVoice").checked=S.voice;$("set").classList.add("show")};
+$("sCancel").onclick=function(){$("set").classList.remove("show")};
+$("sSave").onclick=function(){
+  var w=+$("sWarn").value,st=+$("sStrike").value;
+  if(st<=w)st=Math.min(99,w+10);
+  S.warn=w;S.strike=st;S.sus=Math.max(2,+$("sSus").value||4);S.life=Math.max(1,+$("sLife").value||5);
+  S.max=Math.min(6,Math.max(1,+$("sMax").value||3));
+  var steps=$("sSteps").value.split(/[ ,]+/).map(Number).filter(function(x){return x>0});
+  S.steps=steps.length?steps:DEF.steps;S.voice=$("sVoice").checked;
+  saveS();placeLines();$("set").classList.remove("show")};
+
+placeLines();drawStrikes(Date.now());
+})();
+</script>
+</body>
+</html>
