@@ -71,6 +71,17 @@
   #start p{color:var(--mut);max-width:520px}
   /* inside the BIX panel on the blog: the panel already has the title */
   .embed header h1{visibility:hidden}.embed header{padding:6px 12px}
+  #compact-toggle, #expand-meter{display:none}
+  .meter-bridge #compact-toggle{display:inline-block}
+  .meter-compact, .meter-compact body{overflow:hidden}
+  .meter-compact header, .meter-compact main > :not(.meterwrap){display:none}
+  .meter-compact main{display:block;padding:0}
+  .meter-compact .meterwrap{padding:0}
+  .meter-compact .meter{width:100%;height:100vh;border-radius:4px}
+  .meter-compact #fill{border-radius:4px}
+  .meter-compact .line{width:2px}
+  .meter-compact #expand-meter{display:block;position:fixed;inset:0;width:100%;padding:0;border-radius:4px;background:transparent;z-index:2}
+  .meter-compact #expand-meter:focus-visible{outline:2px solid white;outline-offset:-2px}
 </style>
 </head>
 <body>
@@ -85,6 +96,7 @@
 <header>
   <h1>Noise Meter</h1>
   <span class="sp"></span>
+  <button class="icon" id="compact-toggle" type="button">Show thin bar</button>
   <button class="icon" id="fs" title="Full screen">⛶</button>
   <button class="icon" id="gear" title="Settings">⚙</button>
 </header>
@@ -107,6 +119,8 @@
     <button id="reset">New session</button>
   </div>
 </main>
+
+<button id="expand-meter" type="button" aria-label="Expand noise meter" title="Expand noise meter"></button>
 
 <div id="silence">
   <h2>COMPLETE SILENCE</h2>
@@ -134,6 +148,27 @@
 "use strict";
 var $=function(id){return document.getElementById(id)};
 try{if(window.top!==window)document.documentElement.classList.add("embed")}catch(e){document.documentElement.classList.add("embed")}
+
+/* ---------- Blogger panel ---------- */
+var hostOrigin="";
+try{
+  var referrer=new URL(document.referrer);
+  if(window.parent!==window && ["https://www.bkteachonline.com","https://bkteachonline.com","https://bkteach97.blogspot.com"].includes(referrer.origin))hostOrigin=referrer.origin;
+}catch(e){}
+function notifyPanel(action){
+  if(hostOrigin)window.parent.postMessage({type:"bkteach-noise-meter",action:action},hostOrigin);
+}
+window.addEventListener("message",function(e){
+  if(!hostOrigin||e.origin!==hostOrigin||e.source!==window.parent||!e.data||e.data.type!=="bkteach-noise-panel")return;
+  var action=e.data.action;
+  if(action!=="compact"&&action!=="expanded")return;
+  var compact=action==="compact";
+  document.documentElement.classList.add("meter-bridge");
+  document.documentElement.classList.toggle("meter-compact",compact);
+  if(e.data.focus)$(compact?"expand-meter":"compact-toggle").focus();
+});
+$("expand-meter").onclick=function(){notifyPanel("expand")};
+$("compact-toggle").onclick=function(){notifyPanel("compact")};
 
 /* ---------- settings ---------- */
 var DEF={warn:45,strike:65,sus:4,life:5,max:3,steps:[3,5,10,15],voice:true};
@@ -224,12 +259,13 @@ function startSilence(){
   stopMic();                       // no counting during silence
   sfx("silence");setTimeout(function(){say("Complete silence for "+min+" minutes. Starting now.")},1600);
   $("silence").classList.add("show");
+  notifyPanel("silence");
 }
 function endSilence(){
   inSilence=false;$("silence").classList.remove("show");
   sfx("end");setTimeout(function(){say("Thank you. Back to work, quietly.")},800);
   coolW=coolS=Date.now()+5000;
-  startMic().catch(showErr);
+  startMic().then(function(){notifyPanel("resume")}).catch(showErr);
 }
 
 /* ---------- UI ---------- */
@@ -277,6 +313,7 @@ setInterval(function(){
   var med=median(samples);           // spikes don't move the median
   shown+= (med-shown)*.35;
   $("fill").style.width=Math.min(100,shown)+"%";
+  $("expand-meter").setAttribute("aria-label","Expand noise meter. Noise level "+Math.round(shown)+" percent.");
   $("fill").style.background= med>=S.strike?"var(--bad)":med>=S.warn?"var(--warn)":"var(--ok)";
 
   aboveS = med>=S.strike ? aboveS+dt : Math.max(0,aboveS-dt*2);
@@ -308,8 +345,8 @@ function showErr(e){
   else if(n==="NotFoundError")
     m="No microphone was found on this device.";
   else m="The microphone could not start ("+(e&&e.message||e)+").";
-  $("err").textContent=m;$("start").classList.remove("hide")}
-$("go").onclick=function(){$("err").textContent="";if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){showErr({});return}startMic().then(function(){$("start").classList.add("hide");say("Noise meter on.")}).catch(showErr)};
+  $("err").textContent=m;$("start").classList.remove("hide");notifyPanel("error")}
+$("go").onclick=function(){$("err").textContent="";if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){showErr({});return}startMic().then(function(){$("start").classList.add("hide");notifyPanel("start");say("Noise meter on.")}).catch(showErr)};
 $("pause").onclick=function(){paused=!paused;this.classList.toggle("on",paused);this.textContent=paused?"▶ Resume counting":"🎤 Teacher talking (pause)"};
 $("reset").onclick=function(){if(!confirm("Start a new session? Strikes and silence steps reset."))return;strikes=[];silences=0;aboveW=aboveS=0;flash("New session",'var(--acc)')};
 $("send").onclick=function(){if(confirm("End the silence now?"))endSilence()};
