@@ -82,6 +82,17 @@
   .meter-compact .line{width:2px}
   .meter-compact #expand-meter{display:block;position:fixed;inset:0;width:100%;padding:0;border-radius:4px;background:transparent;z-index:2}
   .meter-compact #expand-meter:focus-visible{outline:2px solid white;outline-offset:-2px}
+  /* THIN BAR: whenever this page is shown very low (the blog panel's thin mode), show ONLY the noise bar,
+     filling the whole strip. Works from the page's own size, so it never shows a cut slice of the page. */
+  @media (max-height:60px){
+    html,body{overflow:hidden;background:#141b33}
+    header,#strikes,#next,#hold,#status,#controls,#start,#set{display:none!important}
+    main{display:block;padding:0;gap:0}
+    .meterwrap{padding:0}
+    .meter{width:100vw;height:100vh;border-radius:0}
+    #fill{border-radius:0}
+    .line{width:2px}.line span{display:none}
+  }
 </style>
 </head>
 <body>
