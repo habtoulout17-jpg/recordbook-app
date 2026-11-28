@@ -82,6 +82,7 @@
   .meter-compact .line{width:2px}
   .meter-compact #expand-meter{display:block;position:fixed;inset:0;width:100%;padding:0;border-radius:4px;background:transparent;z-index:2}
   .meter-compact #expand-meter:focus-visible{outline:2px solid white;outline-offset:-2px}
+  #thinNum{display:none}
   /* THIN BAR: whenever this page is shown very low (the blog panel's thin mode), show ONLY the noise bar,
      filling the whole strip. Works from the page's own size, so it never shows a cut slice of the page. */
   @media (max-height:60px){
@@ -92,6 +93,8 @@
     .meter{width:100vw;height:100vh;border-radius:0}
     #fill{border-radius:0}
     .line{width:2px}.line span{display:none}
+    #thinNum{display:flex;align-items:center;position:absolute;right:6px;top:0;bottom:0;z-index:3;font:800 min(13px,90vh)/1 system-ui,sans-serif;color:#fff;text-shadow:0 0 3px #000,0 0 2px #000;letter-spacing:.5px;white-space:nowrap}
+    #thinNum.has{color:#ffd1d1}
   }
 </style>
 </head>
@@ -120,6 +123,7 @@
       <div id="fill"></div>
       <div class="line" id="lw"><span>Warning</span></div>
       <div class="line" id="ls"><span>Strike</span></div>
+      <div id="thinNum"></div>
     </div>
   </div>
   <div id="hold" title="How long the noise has stayed above the line"><div id="holdf"></div></div>
@@ -297,6 +301,7 @@ function drawStrikes(now){
     }
   }
   $("strikes").innerHTML=h;
+  var tn=$("thinNum");tn.textContent="Strikes "+strikes.length+"/"+S.max;tn.classList.toggle("has",strikes.length>0);
   $("next").innerHTML="Next silence: <b>"+nextSilenceMin()+" min</b>";
 }
 function placeLines(){$("lw").style.left=S.warn+"%";$("ls").style.left=S.strike+"%";}
